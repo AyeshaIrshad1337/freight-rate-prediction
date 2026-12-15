@@ -1,0 +1,22 @@
+# Provided data: Spotter's files, not ours to publish. Place them in data/.
+data/*.csv
+/*.csv
+!/validation_predictions.csv
+
+# Environment and caches
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Trained model files (rebuilt by `python -m freight train`)
+models/
+
+# score.py output (the chart is copied into reports/ for the report)
+scorer_results/
+
+# Editor and OS
+.vscode/
+.idea/
+.DS_Store

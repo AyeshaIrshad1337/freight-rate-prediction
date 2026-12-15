@@ -1,0 +1,17 @@
+# Scorer (provided by Spotter; keep these pins)
+matplotlib>=3.8,<4
+numpy>=1.26,<3
+pandas>=2.0,<3
+
+# Modelling
+scikit-learn>=1.4,<2
+lightgbm>=4.3,<5
+xgboost>=2.0,<4
+catboost>=1.2,<2
+optuna>=3.6,<5
+
+# Tests
+pytest>=8,<10
+
+# Optional: the neural-network candidate needs PyTorch. It is skipped when
+# PyTorch is not installed. Colab ships it; locally: pip install torch
