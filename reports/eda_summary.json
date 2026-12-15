@@ -1,0 +1,166 @@
+{
+  "rows": {
+    "train": 48000,
+    "validation": 12000
+  },
+  "date_range": {
+    "train": [
+      "2025-01-01",
+      "2025-10-31"
+    ],
+    "validation": [
+      "2025-11-01",
+      "2025-12-31"
+    ]
+  },
+  "data_quality": {
+    "Negative weight": {
+      "train": 292,
+      "validation": 145
+    },
+    "Weight at a clip limit (5,000 / 47,500 lb)": {
+      "train": 1236,
+      "validation": 308
+    },
+    "Weight missing": {
+      "train": 300,
+      "validation": 165
+    },
+    "Market index missing": {
+      "train": 374,
+      "validation": 249
+    },
+    "Distance at the 70-mile minimum": {
+      "train": 48,
+      "validation": 21
+    },
+    "Corrupted rate (labels exist only in training)": {
+      "train": 677,
+      "validation": null
+    }
+  },
+  "H5_label_outliers": {
+    "threshold_multiple": 1.8,
+    "n_high": 340,
+    "n_low": 337,
+    "high_median_multiple": 3.3623389301309965,
+    "low_median_multiple": 0.2818913715877435,
+    "share_flagged": 0.014104166666666666,
+    "body_within_0_3": 0.9858958333333333,
+    "rows_between_0_3_and_threshold": 0
+  },
+  "rate_structure": {
+    "median_rpm_by_equipment": {
+      "Dry Van": 2.046,
+      "Flatbed": 2.22,
+      "Reefer": 2.312
+    },
+    "reefer_premium": 0.13011597457285062,
+    "flatbed_premium": 0.0849987876705891,
+    "rpm_under_150mi": 2.873262469337694,
+    "rpm_over_2000mi": 1.9121691607104279
+  },
+  "H1_H2_weight": {
+    "negative": 292,
+    "abs_negative_median": 31821.5,
+    "positive_median": 31493.5,
+    "at_cap": 1204,
+    "above_cap": 0,
+    "at_floor": 32,
+    "below_floor": 0,
+    "negative_rows_median_label_log_ratio": 0.0038574662247774505
+  },
+  "H3_H6_market_index_and_drift": {
+    "within_day_std": 0.024939138977890886,
+    "between_day_std": 0.1665244260476778,
+    "monthly_index": {
+      "2025-01": 0.9269,
+      "2025-02": 0.9974,
+      "2025-03": 1.0738,
+      "2025-04": 1.2086,
+      "2025-05": 1.3001,
+      "2025-06": 1.28,
+      "2025-07": 1.2001,
+      "2025-08": 0.98,
+      "2025-09": 0.8929,
+      "2025-10": 0.9566,
+      "2025-11": 0.919,
+      "2025-12": 0.9344
+    },
+    "residual_slope_per_30_days": 0.0063280538158807485,
+    "residual_first_month": -0.032734455409411896,
+    "residual_last_month": 0.0268047126052387
+  },
+  "H4_distance": {
+    "road_factor_median": 1.1822307771142353,
+    "road_factor_p99": 1.4039345969934907,
+    "rows_above_1_45": 334,
+    "of_which_at_floor": 40,
+    "high_rows_distance_vs_lane_median": 1.1225550511264797,
+    "high_rows_rate_vs_lane_median": 1.122808714779083,
+    "floor_rows_haversine_max": 59.4483690563929
+  },
+  "cold_start_cities": {
+    "train_cities": 64,
+    "validation_only_cities": [
+      "Allentown",
+      "Charlotte",
+      "Chicago",
+      "Jackson",
+      "Knoxville",
+      "Laredo",
+      "Norfolk",
+      "San Diego"
+    ],
+    "validation_rows_touching_new_city": 1447,
+    "share": 0.12058333333333333
+  },
+  "december_lane": {
+    "loads": 32,
+    "dry_van_loads": 21,
+    "dry_van_min": 757.93,
+    "dry_van_median": 807.89,
+    "dry_van_max": 934.37
+  },
+  "train_vs_validation_shift": {
+    "adversarial_auc": 0.8361772118055555,
+    "adversarial_auc_without_market_index": 0.7063558932291667,
+    "top_features": {
+      "market_index": 0.618,
+      "market_index_dev": 0.103,
+      "quote_signal": 0.092,
+      "distance": 0.037,
+      "delivery_lat": 0.027,
+      "haversine": 0.027,
+      "equipment": 0.026,
+      "pickup_lat": 0.021
+    }
+  },
+  "H7_calendar": {
+    "New Year": {
+      "within_3_days": -0.03612113231771373,
+      "same_month": -0.032734455409411896
+    },
+    "Memorial Day": {
+      "within_3_days": -3.120834404975002e-05,
+      "same_month": -0.0028108239846666937
+    },
+    "Independence Day": {
+      "within_3_days": 0.004621986884989555,
+      "same_month": 0.005566088039794072
+    },
+    "Labor Day": {
+      "within_3_days": 0.009062311651197051,
+      "same_month": 0.028024394531216412
+    },
+    "day_of_week": {
+      "0": 0.0023,
+      "1": -0.0002,
+      "2": -0.0017,
+      "3": -0.0022,
+      "4": -0.0007,
+      "5": 0.0009,
+      "6": 0.0018
+    }
+  }
+}
