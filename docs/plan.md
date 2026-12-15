@@ -86,16 +86,20 @@ README.md                 run instructions
 requirements.txt          scorer requirements plus modelling libraries
 score.py                  provided, unchanged
 data/                     the four provided CSVs (not committed)
-src/freight/
-  config.py               paths, constants, seeds
+freight/
+  config.py               paths, constants, seeds, palette
   data.py                 loading and schema checks
   cleaning.py             cleaning rules and label-outlier detection
   features.py             feature building, city table, daily market series
   splits.py               rolling-origin folds, holdout, cold-city splits
-  models.py               candidate models behind one fit/predict interface
-  evaluate.py             metrics and the backtest runner
-  plots.py                EDA and evaluation figures
-  cli.py                  commands: eda, select, tune, train, predict
+  models.py               candidate models behind one fit/predict interface, drift handling
+  evaluate.py             metrics
+  pipeline.py             data preparation shared by every command
+  eda.py                  EDA figures and evidence summary
+  select.py               backtest, selection rule, model figures
+  tune.py                 hyperparameter search
+  train.py                final fit and the prediction files
+  cli.py                  commands: eda, select, tune, train, predict, all
 tests/                    pytest suite
 reports/                  figures, result tables, report
 docs/plan.md              this plan
@@ -112,14 +116,26 @@ python -m freight predict   # validation_predictions.csv + December file
 python score.py --predictions validation_predictions.csv --december-predictions data/december_chart_inputs.csv
 ```
 
-## 9. Where things run
+## 9. EDA results (2026-12-16)
+
+| # | Verdict | Evidence |
+|---|---|---|
+| H1 | Confirmed | Quantiles of |negative weight| track the positives on the identity line; median label log ratio on those rows +0.004 |
+| H2 | Confirmed | 1,204 rows at exactly 47,500 and 32 at 5,000; none beyond either |
+| H3 | Confirmed | Within-day std 0.025 against between-day 0.167; the within-day deviation is unrelated to geography or equipment |
+| H4 | Rejected | High stated/straight-line ratios are short lanes; there the stated distance is 1.12x the lane median and so is the rate. Distances are kept as given |
+| H5 | Confirmed | 677 rows (1.4%) at about x3.4 and x0.28; none between the body (inside +-0.3) and the cut at x1.8 |
+| H6 | Confirmed | Residual rises about 0.63% a month, January -3.3% to October +2.7%; rolling market index does not explain it |
+| H7 | Rejected | Residuals within 3 days of holidays match their month; day-of-week effect under 0.3% |
+
+## 10. Where things run
 
 - Code is written and tested on the laptop (CPU). The test suite covers cleaning rules, features, splits, metrics and output formats.
-- Selection, tuning and final training run on Colab with a T4 GPU, through the Colab MCP connection. The package is written into the Colab runtime cell by cell; the CSVs are uploaded to `/content`.
+- Selection, tuning and final training run on Colab with a T4 GPU, through the Colab MCP connection. The package and the CSVs go to Colab as one uploaded zip (`colab_bundle.zip`, not committed).
 - Results come back as a zip the candidate downloads from Colab. `score.py` and the tests then run locally on those outputs.
 - The whole pipeline also runs on CPU, so a reviewer can reproduce it without a GPU.
 
-## 10. Order of work
+## 11. Order of work
 
 1. Scaffold the package, `data/` copies, requirements and test setup.
 2. Loading, cleaning and features, test first.
