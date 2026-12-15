@@ -198,7 +198,7 @@ class CatBoostModel(Model):
             p["iterations"] = iterations
         return CatBoostRegressor(loss_function="RMSE", random_seed=config.SEED, verbose=False,
                                  task_type="GPU" if self.device == "cuda" else "CPU",
-                                 cat_features=CATEGORICAL_FEATURES, **p)
+                                 cat_features=CATEGORICAL_FEATURES, allow_writing_files=False, **p)
 
     @staticmethod
     def _cat(X, cols):
