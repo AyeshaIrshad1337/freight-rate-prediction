@@ -28,16 +28,16 @@ def final_config(reports_dir: Path) -> dict:
         tuning = json.loads(tuning_path.read_text())
         if tuning.get("family") == winner["family"] and tuning.get("improved"):
             params = tuning["best_params"]
-    members = winner["blend"] or [winner["family"]]
-    return {"members": [{"family": f, "params": params if f == winner["family"] else {}} for f in members],
-            "trend": winner["trend"]}
+    members = winner["blend"] or [[winner["family"], winner["trend"]]]
+    return {"members": [{"family": f, "trend": t, "params": params if (f, t) == (winner["family"], winner["trend"]) else {}}
+                        for f, t in members]}
 
 
 def fit(P: Prepared, cfg: dict, device: str) -> list:
     keep = P.clean.to_numpy()
     models = []
     for m in cfg["members"]:
-        model = make_model(m["family"], device=device, trend=cfg["trend"], **m["params"])
+        model = make_model(m["family"], device=device, trend=m["trend"], **m["params"])
         model.fit(P.X.loc[keep], P.y[keep])
         models.append(model)
     return models

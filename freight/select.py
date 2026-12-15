@@ -1,14 +1,18 @@
 """Model selection by backtest. Run with `python -m freight select --device cuda`.
 
-1. Every candidate family on four rolling-origin folds (train up to month m-1, test month m).
-2. A blend of the two best, scored on the same folds.
-3. Three ways of handling the upward drift, for the best boosting family, on the folds and on
-   a two-month holdout (train Jan-Aug, test Sep-Oct) that matches the Nov-Dec horizon.
+1. Every candidate family under both ways of handling the upward drift ('feature': time is
+   an input; 'linear': the drift is removed and extrapolated), on four rolling-origin folds
+   (train on every month before the test month, test that month, for Jul-Oct).
+2. A blend of the two best configurations from different families, on the same folds.
+3. Drift evidence for the best family: the third option ('none', time ignored) and all
+   three options on a two-month holdout (train Jan-Aug, test Sep-Oct), which matches the
+   two-month Nov-Dec horizon.
 4. A cold-city test for the three best families.
 5. The winner by a written rule; figures and reports/selection.json.
 
 Training rows exclude corrupted labels. Test metrics are reported twice: on every test
-row (as Spotter's scoring will see them) and on clean rows only.
+row (as Spotter's scoring will see them) and on clean rows only. Selection uses clean rows,
+because no model can predict a corrupted label.
 """
 from __future__ import annotations
 
@@ -26,8 +30,17 @@ from freight.pipeline import Prepared
 from freight.splits import cold_city_split, holdout_split, rolling_origin_folds
 
 FAMILY_ORDER = ["rpm_table", "ridge", "lightgbm", "xgboost", "catboost", "mlp"]  # simplest first
-BOOSTING = {"lightgbm", "xgboost", "catboost"}
 TRENDS = ("none", "feature", "linear")
+COMPARED_TRENDS = ("feature", "linear")
+
+
+def key(family: str, trend: str) -> str:
+    return f"{family}[{trend}]"
+
+
+def split_key(k: str) -> tuple[str, str]:
+    fam, trend = k[:-1].split("[")
+    return fam, trend
 
 
 def _score(P: Prepared, test_idx, pred_log) -> dict:
@@ -77,22 +90,34 @@ def paired_tie(a: dict, best: dict) -> bool:
     return bool(da.mean() <= se)
 
 
+def strip(r: dict) -> dict:
+    return {k: v for k, v in r.items() if k != "_pred"}
+
+
 def run(P: Prepared, device: str, out_dir: Path, families=FAMILY_ORDER, log=print) -> dict:
     folds = rolling_origin_folds(P.train["date"], config.BACKTEST_TEST_MONTHS)
     results, skipped = {}, {}
 
-    # 1. every family, drift handled by the time feature
+    # 1. every family under both drift options
     for fam in families:
-        try:
-            results[fam] = backtest(P, fam, "feature", device, folds)
-            log(f"{fam:10s} MAE ${results[fam]['mae_clean_mean']:.2f} +- {results[fam]['mae_clean_std']:.2f}  ({results[fam]['seconds']}s)")
-        except ModelUnavailable as exc:
-            skipped[fam] = str(exc)
-            log(f"{fam:10s} skipped: {exc}")
+        for trend in COMPARED_TRENDS:
+            try:
+                r = backtest(P, fam, trend, device, folds)
+            except ModelUnavailable as exc:
+                skipped[fam] = str(exc)
+                log(f"{fam:10s} skipped: {exc}")
+                break
+            results[key(fam, trend)] = r
+            log(f"{key(fam, trend):20s} MAE ${r['mae_clean_mean']:.2f} +- {r['mae_clean_std']:.2f}  "
+                f"bias {100 * r['bias_pct_mean']:+.2f}%  ({r['seconds']}s)")
     ranked = sorted(results, key=lambda k: results[k]["mae_clean_mean"])
+    best_per_family = {}
+    for k in ranked:
+        best_per_family.setdefault(split_key(k)[0], k)
+    family_ranking = list(best_per_family.values())
 
-    # 2. blend of the two best
-    top2 = ranked[:2]
+    # 2. blend of the two best configurations from different families
+    top2 = family_ranking[:2]
     blend_folds = []
     for month, (_, test_idx) in zip(config.BACKTEST_TEST_MONTHS, folds):
         pred = (results[top2[0]]["_pred"].loc[test_idx] + results[top2[1]]["_pred"].loc[test_idx]) / 2
@@ -100,60 +125,66 @@ def run(P: Prepared, device: str, out_dir: Path, families=FAMILY_ORDER, log=prin
     blend = summarise(blend_folds) | {"members": top2}
     log(f"blend {top2} MAE ${blend['mae_clean_mean']:.2f}")
 
-    # 3. drift handling for the best boosting family
-    best_boost = next(f for f in ranked if f in BOOSTING)
+    # 3. drift evidence for the best family: 'none' on the folds, all three on the holdout
+    lead_family = split_key(family_ranking[0])[0]
     h_train, h_test = holdout_split(P.train["date"], config.HOLDOUT_START)
-    trend_study = {}
+    drift = {"family": lead_family, "rolling": {}, "holdout": {}}
+    none = backtest(P, lead_family, "none", device, folds)
     for trend in TRENDS:
-        roll = results[best_boost] if trend == "feature" else backtest(P, best_boost, trend, device, folds)
-        _, pred, _ = run_split(P, best_boost, trend, device, h_train, h_test)
-        trend_study[trend] = {"rolling": {k: v for k, v in roll.items() if k != "_pred"},
-                              "holdout": _score(P, h_test, pred.to_numpy())}
-        log(f"trend {trend:8s} rolling ${roll['mae_clean_mean']:.2f}  holdout ${trend_study[trend]['holdout']['clean']['mae']:.2f}")
-    best_trend = min(TRENDS, key=lambda t: trend_study[t]["holdout"]["clean"]["mae"])
+        r = none if trend == "none" else results[key(lead_family, trend)]
+        drift["rolling"][trend] = strip(r)
+        _, pred, _ = run_split(P, lead_family, trend, device, h_train, h_test)
+        drift["holdout"][trend] = _score(P, h_test, pred.to_numpy())
+        log(f"drift {lead_family}[{trend}] rolling ${r['mae_clean_mean']:.2f}  "
+            f"holdout ${drift['holdout'][trend]['clean']['mae']:.2f}  bias {100 * drift['holdout'][trend]['clean']['bias_pct']:+.2f}%")
 
-    # 4. cold cities for the three best families
+    # 4. cold cities for the three best families (each in its best drift option)
     cold = {}
-    for fam in ranked[:3]:
+    for k in family_ranking[:3]:
+        fam, trend = split_key(k)
         rows = []
         for rep in range(config.COLD_CITY_REPEATS):
             tr_idx, te_idx, cities = cold_city_split(P.train, config.HOLDOUT_START, config.COLD_CITY_COUNT, config.SEED + rep)
-            _, cold_pred, _ = run_split(P, fam, best_trend, device, tr_idx, te_idx)
-            _, warm_pred, _ = run_split(P, fam, best_trend, device, h_train, te_idx)
+            _, cold_pred, _ = run_split(P, fam, trend, device, tr_idx, te_idx)
+            _, warm_pred, _ = run_split(P, fam, trend, device, h_train, te_idx)
             rows.append({"cities": cities, "cold": _score(P, te_idx, cold_pred.to_numpy())["clean"],
                          "warm": _score(P, te_idx, warm_pred.to_numpy())["clean"]})
-        cold[fam] = {"repeats": rows,
-                     "cold_mae": float(np.mean([r["cold"]["mae"] for r in rows])),
-                     "warm_mae": float(np.mean([r["warm"]["mae"] for r in rows]))}
-        log(f"cold-city {fam:10s} unseen ${cold[fam]['cold_mae']:.2f}  vs seen ${cold[fam]['warm_mae']:.2f}")
+        cold[k] = {"repeats": rows,
+                   "cold_mae": float(np.mean([r["cold"]["mae"] for r in rows])),
+                   "warm_mae": float(np.mean([r["warm"]["mae"] for r in rows]))}
+        log(f"cold-city {k:20s} unseen ${cold[k]['cold_mae']:.2f}  vs seen ${cold[k]['warm_mae']:.2f}")
 
-    # 5. the rule: lowest backtest MAE; candidates tied with it (paired test) are separated
-    # by cold-city MAE, then by simplicity
-    best = ranked[0]
-    tied = [f for f in ranked if paired_tie(results[f], results[best])]
-    tied.sort(key=lambda f: (cold.get(f, {}).get("cold_mae", np.inf), FAMILY_ORDER.index(f)))
-    winner_family = tied[0]
-    use_blend = blend["mae_clean_mean"] < results[winner_family]["mae_clean_mean"] and not paired_tie(results[winner_family], blend)
-    winner = {"family": winner_family, "trend": best_trend, "blend": top2 if use_blend else None,
-              "tied_with_best": tied, "rule": "lowest mean backtest MAE; paired-tie candidates ranked by cold-city MAE then simplicity; "
-                                              "blend only if reliably better; drift handling by two-month holdout MAE"}
+    # 5. the rule
+    best = family_ranking[0]
+    tied = [k for k in family_ranking if paired_tie(results[k], results[best])]
+    tied.sort(key=lambda k: (cold.get(k, {}).get("cold_mae", np.inf), FAMILY_ORDER.index(split_key(k)[0])))
+    chosen = tied[0]
+    use_blend = (blend["mae_clean_mean"] < results[chosen]["mae_clean_mean"]
+                 and not paired_tie(results[chosen], blend))
+    fam, trend = split_key(chosen)
+    winner = {
+        "family": fam, "trend": trend, "config": chosen,
+        "blend": [list(split_key(k)) for k in top2] if use_blend else None,
+        "tied_with_best": tied,
+        "rule": "lowest mean backtest MAE over family x drift option; configurations in a paired tie with the best "
+                "are ranked by cold-city MAE, then simplicity; the blend is used only if reliably better (paired test)",
+    }
     log(f"winner: {winner}")
 
     # 6. holdout diagnostics for the winner
-    members = winner["blend"] or [winner_family]
+    members = winner["blend"] or [[fam, trend]]
     h_models, h_preds = [], []
-    for fam in members:
-        m, pred, _ = run_split(P, fam, best_trend, device, h_train, h_test)
+    for m_fam, m_trend in members:
+        m, pred, _ = run_split(P, m_fam, m_trend, device, h_train, h_test)
         h_models.append(m)
         h_preds.append(pred)
     h_pred = sum(h_preds) / len(h_preds)
-    holdout = _score(P, h_test, h_pred.to_numpy())
 
     summary = {
-        "device": device, "skipped": skipped, "ranking": ranked,
-        "backtest": {k: {kk: vv for kk, vv in v.items() if kk != "_pred"} for k, v in results.items()},
-        "blend": blend, "trend_study": trend_study, "best_trend": best_trend, "cold_city": cold,
-        "winner": winner, "winner_holdout": holdout, "trend_family": best_boost,
+        "device": device, "skipped": skipped, "ranking": ranked, "family_ranking": family_ranking,
+        "backtest": {k: strip(v) for k, v in results.items()},
+        "blend": blend, "drift": drift, "cold_city": cold,
+        "winner": winner, "winner_holdout": _score(P, h_test, h_pred.to_numpy()),
     }
     figures(P, summary, h_test, h_pred, h_models[0], out_dir)
     return summary
@@ -163,64 +194,78 @@ def run(P: Prepared, device: str, out_dir: Path, families=FAMILY_ORDER, log=prin
 
 LABELS = {"rpm_table": "Rate-per-mile table", "ridge": "Ridge regression", "lightgbm": "LightGBM",
           "xgboost": "XGBoost", "catboost": "CatBoost", "mlp": "Neural network (MLP)"}
+TREND_LABELS = {"none": "time ignored", "feature": "time as input", "linear": "drift removed + extrapolated"}
+
+
+def label(k: str) -> str:
+    fam, trend = split_key(k)
+    return f"{LABELS[fam]}, {TREND_LABELS[trend]}"
 
 
 def figures(P: Prepared, S: dict, h_test, h_pred, model, out_dir) -> None:
-    BLUE, ORANGE = config.SERIES[0], config.SERIES[1]
+    BLUE, ORANGE, AQUA = config.SERIES[0], config.SERIES[1], config.SERIES[2]
 
-    # backtest comparison
-    rows = [(LABELS[f], S["backtest"][f]) for f in S["ranking"]]
-    rows.append((f"Blend: {LABELS[S['blend']['members'][0]]} + {LABELS[S['blend']['members'][1]]}", S["blend"]))
-    rows.sort(key=lambda r: r[1]["mae_clean_mean"], reverse=True)
-    fig, ax = plots.new_figure(width=10, height=0.55 * len(rows) + 1.6)
-    for i, (name, r) in enumerate(rows):
-        fold_mae = [f["clean"]["mae"] for f in r["folds"]]
-        ax.scatter(fold_mae, [i] * len(fold_mae), s=16, color=config.CONTEXT_GRAY, zorder=2,
-                   label="One test month" if i == 0 else None)
-        ax.scatter([r["mae_clean_mean"]], [i], s=60, color=BLUE, zorder=3, label="Mean of 4 months" if i == 0 else None)
-        ax.text(max(fold_mae) + 1.0, i, f"${r['mae_clean_mean']:.2f}", va="center", fontsize=9)
-    ax.set_yticks(range(len(rows)), [r[0] for r in rows])
+    # 1. backtest comparison: one row per family, both drift options
+    fams = [split_key(k)[0] for k in S["family_ranking"]][::-1]
+    fig, ax = plots.new_figure(width=10.5, height=0.62 * len(fams) + 2.0)
+    for i, fam in enumerate(fams):
+        for trend, color, dy in (("feature", ORANGE, 0.14), ("linear", BLUE, -0.14)):
+            r = S["backtest"].get(key(fam, trend))
+            if r is None:
+                continue
+            fold_mae = [f["clean"]["mae"] for f in r["folds"]]
+            ax.scatter(fold_mae, [i + dy] * len(fold_mae), s=12, color=config.CONTEXT_GRAY, zorder=2,
+                       label="One test month" if (i == 0 and trend == "linear") else None)
+            ax.scatter([r["mae_clean_mean"]], [i + dy], s=55, color=color, zorder=3,
+                       label=f"Mean of 4 months, {TREND_LABELS[trend]}" if i == 0 else None)
+            ax.text(max(fold_mae) + 1.0, i + dy, f"${r['mae_clean_mean']:.2f}", va="center", fontsize=8.5)
+    b = S["blend"]
+    ax.scatter([b["mae_clean_mean"]], [len(fams)], s=55, color=AQUA, zorder=3, label="Blend of the best two")
+    ax.text(b["mae_clean_mean"] + 1.0, len(fams), f"${b['mae_clean_mean']:.2f}", va="center", fontsize=8.5)
+    ax.set_yticks(list(range(len(fams))) + [len(fams)],
+                  [LABELS[f] for f in fams] + ["Blend: " + " + ".join(LABELS[split_key(k)[0]] for k in b["members"])])
     ax.grid(axis="y", visible=False)
     plots.dollars(ax, "x")
-    ax.set_xlabel("Mean absolute error per load (clean test rows)")
-    ax.legend(loc="lower right")
-    win = S["winner"]
-    ax.set_title(f"Backtest, Jul-Oct one month at a time: {LABELS[win['family']]} is chosen")
-    plots.subtitle(fig, "Each model trains on every month before the test month. Corrupted labels are excluded from training and from this score.")
+    ax.set_xlabel("Mean absolute error per load, clean test rows")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=2)
+    w = S["winner"]
+    chosen = "the blend" if w["blend"] else label(w["config"])
+    ax.set_title(f"Backtest Jul-Oct, one month at a time. Chosen: {chosen}")
     plots.save(fig, "model_01_backtest_comparison", out_dir)
 
-    # trend options
-    ts = S["trend_study"]
-    fig, ax = plots.new_figure(width=9, height=4.0)
+    # 2. drift handling
+    d = S["drift"]
+    fig, ax = plots.new_figure(width=9.5, height=4.2)
     x = np.arange(len(TRENDS))
-    roll = [ts[t]["rolling"]["mae_clean_mean"] for t in TRENDS]
-    hold = [ts[t]["holdout"]["clean"]["mae"] for t in TRENDS]
+    roll = [d["rolling"][t]["mae_clean_mean"] for t in TRENDS]
+    hold = [d["holdout"][t]["clean"]["mae"] for t in TRENDS]
     ax.bar(x - 0.19, roll, width=0.36, color=BLUE, label="Backtest, 1-month horizon (mean of 4)")
-    ax.bar(x + 0.19, hold, width=0.36, color=ORANGE, label="Holdout, 2-month horizon (Sep-Oct)")
-    for xi, v in zip(x - 0.19, roll):
-        ax.text(xi, v + 0.5, f"${v:.2f}", ha="center", fontsize=8.5)
-    for xi, v in zip(x + 0.19, hold):
-        ax.text(xi, v + 0.5, f"${v:.2f}", ha="center", fontsize=8.5)
-    ax.set_xticks(x, ["Ignore time", "Time as a feature\n(holds latest level)", "Remove linear drift,\nextrapolate it"])
+    ax.bar(x + 0.19, hold, width=0.36, color=ORANGE, label="Holdout, 2-month horizon (train Jan-Aug, test Sep-Oct)")
+    for xi, v in list(zip(x - 0.19, roll)) + list(zip(x + 0.19, hold)):
+        ax.text(xi, v + 0.8, f"${v:.2f}", ha="center", fontsize=8.5)
+    ax.set_xticks(x, ["Time ignored", "Time as an input\n(trees hold the last level)", "Drift removed,\nthen extrapolated"])
     plots.dollars(ax)
     ax.set_ylabel("Mean absolute error")
     ax.grid(axis="x", visible=False)
     ax.legend(loc="upper right")
-    ax.set_title(f"Handling the drift with {LABELS[S['trend_family']]}: '{S['best_trend']}' wins on the two-month horizon")
+    best_t = min(TRENDS, key=lambda t: d["holdout"][t]["clean"]["mae"])
+    ax.set_title(f"{LABELS[d['family']]}: handling the drift matters more than the model choice")
+    plots.subtitle(fig, f"Best on the two-month horizon: {TREND_LABELS[best_t]}. Bias on that holdout: "
+                        + ", ".join(f"{TREND_LABELS[t]} {100 * d['holdout'][t]['clean']['bias_pct']:+.1f}%" for t in TRENDS))
     plots.save(fig, "model_02_drift_handling", out_dir)
 
-    # cold cities
+    # 3. cold cities
     cold = S["cold_city"]
-    fams = list(cold)
-    fig, ax = plots.new_figure(width=9, height=3.8)
-    x = np.arange(len(fams))
-    warm = [cold[f]["warm_mae"] for f in fams]
-    unseen = [cold[f]["cold_mae"] for f in fams]
+    ks = list(cold)
+    fig, ax = plots.new_figure(width=9.5, height=3.9)
+    x = np.arange(len(ks))
+    warm = [cold[k]["warm_mae"] for k in ks]
+    unseen = [cold[k]["cold_mae"] for k in ks]
     ax.bar(x - 0.19, warm, width=0.36, color=BLUE, label="City seen in training")
     ax.bar(x + 0.19, unseen, width=0.36, color=ORANGE, label="City removed from training")
     for xi, v in list(zip(x - 0.19, warm)) + list(zip(x + 0.19, unseen)):
-        ax.text(xi, v + 0.5, f"${v:.2f}", ha="center", fontsize=8.5)
-    ax.set_xticks(x, [LABELS[f] for f in fams])
+        ax.text(xi, v + 0.6, f"${v:.2f}", ha="center", fontsize=8.5)
+    ax.set_xticks(x, [LABELS[split_key(k)[0]] for k in ks])
     plots.dollars(ax)
     ax.set_ylabel("Mean absolute error")
     ax.grid(axis="x", visible=False)
@@ -230,7 +275,7 @@ def figures(P: Prepared, S: dict, h_test, h_pred, model, out_dir) -> None:
                         "test = their Sep-Oct loads. 12% of validation loads touch an unseen city.")
     plots.save(fig, "model_03_cold_cities", out_dir)
 
-    # holdout fit
+    # 4. holdout fit
     y = P.train.loc[h_test, config.TARGET].to_numpy(float)
     pred = np.exp(h_pred.to_numpy())
     clean = P.clean.loc[h_test].to_numpy()
@@ -250,34 +295,34 @@ def figures(P: Prepared, S: dict, h_test, h_pred, model, out_dir) -> None:
     b.set_xlabel("Error, % of actual rate (clean labels, clipped at +-15%)"); b.set_ylabel("Loads")
     b.set_title(f"Half the errors are within +-{np.median(np.abs(pct)):.1f}%")
     m = S["winner_holdout"]
-    plots.subtitle(fig, f"Clean rows: MAE ${m['clean']['mae']:.2f}, MAPE {100 * m['clean']['mape']:.2f}%. "
+    plots.subtitle(fig, f"Clean rows: MAE ${m['clean']['mae']:.2f}, MAPE {100 * m['clean']['mape']:.2f}%, bias {100 * m['clean']['bias_pct']:+.2f}%. "
                         f"All rows incl. corrupted labels: MAE ${m['all']['mae']:.2f}, RMSE ${m['all']['rmse']:.2f}.")
     plots.save(fig, "model_04_holdout_fit", out_dir)
 
-    # error by segment
+    # 5. error by segment
     df = P.train.loc[h_test].assign(pred=pred, ape=np.abs(pred - y) / y)[clean]
-    seen = set(P.train.loc[P.train["date"] < pd.Timestamp(config.HOLDOUT_START), "pickup"])
     segs = {
-        "Equipment": df.groupby("equipment")["ape"].mean(),
+        "Equipment": df.groupby("equipment")["ape"].mean().reindex(list(config.EQUIPMENT_TYPES)),
         "Distance": df.groupby(pd.cut(df["distance"], [0, 300, 750, 1500, 4000],
                                       labels=["<300 mi", "300-750", "750-1,500", ">1,500"]), observed=True)["ape"].mean(),
-        "Month": df.groupby(df["date"].dt.strftime("%b"))["ape"].mean(),
+        "Month": df.groupby(df["date"].dt.month)["ape"].mean().rename(index={9: "Sep", 10: "Oct"}),
     }
-    fig, axes = plots.new_figure(1, 3, width=12, height=3.6, sharey=True)
+    fig, axes = plots.new_figure(1, 3, width=12, height=3.9, sharey=True)
+    fig.subplots_adjust(top=0.78)
     for ax, (title, s) in zip(axes, segs.items()):
         ax.bar(s.index.astype(str), 100 * s.values, color=BLUE, width=0.6)
         for i, v in enumerate(100 * s.values):
             ax.text(i, v + 0.03, f"{v:.2f}%", ha="center", fontsize=8.5)
-        ax.set_title(title)
+        ax.set_title(title, fontsize=11)
         ax.grid(axis="x", visible=False)
     axes[0].set_ylabel("Mean absolute % error")
-    fig.suptitle("Holdout error is even across equipment, distance and month", x=0.01, ha="left", fontweight="bold", fontsize=12.5)
+    fig.suptitle("Holdout error by segment, Sep-Oct", x=0.01, y=0.99, ha="left", fontweight="bold", fontsize=12.5)
     plots.save(fig, "model_05_error_by_segment", out_dir)
 
-    # importance
+    # 6. importance (boosting models only)
     try:
         imp = model.importance()
-    except AttributeError:  # baselines have no importance
+    except AttributeError:
         imp = None
     if imp is not None:
         imp = (imp / imp.sum()).sort_values().tail(12)
@@ -285,7 +330,7 @@ def figures(P: Prepared, S: dict, h_test, h_pred, model, out_dir) -> None:
         ax.barh(imp.index, imp.values, color=BLUE, height=0.6)
         ax.grid(axis="y", visible=False)
         ax.set_xlabel("Share of total gain")
-        ax.set_title(f"What {LABELS[S['winner']['family']]} relies on")
+        ax.set_title(f"What {LABELS[split_key(S['winner']['config'])[0]]} relies on")
         plots.save(fig, "model_06_feature_importance", out_dir)
 
 
