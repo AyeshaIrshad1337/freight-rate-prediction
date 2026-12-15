@@ -120,7 +120,7 @@ python score.py --predictions validation_predictions.csv --december-predictions 
 
 | # | Verdict | Evidence |
 |---|---|---|
-| H1 | Confirmed | Quantiles of |negative weight| track the positives on the identity line; median label log ratio on those rows +0.004 |
+| H1 | Confirmed | Quantiles of abs(negative weight) track the positives on the identity line; median label log ratio on those rows +0.004 |
 | H2 | Confirmed | 1,204 rows at exactly 47,500 and 32 at 5,000; none beyond either |
 | H3 | Confirmed | Within-day std 0.025 against between-day 0.167; the within-day deviation is unrelated to geography or equipment |
 | H4 | Rejected | High stated/straight-line ratios are short lanes; there the stated distance is 1.12x the lane median and so is the rate. Distances are kept as given |
