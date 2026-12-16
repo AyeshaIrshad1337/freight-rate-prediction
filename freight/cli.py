@@ -77,8 +77,9 @@ def main(argv=None) -> None:
         from freight import tune
         sel = json.loads((reports / "selection.json").read_text())
         win = sel["winner"]
-        default_mae = sel["backtest"][win["config"]]["mae_clean_mean"]
-        result = tune.run(P, win["family"], win["trend"], device, args.trials, default_mae)
+        default_folds = [f["clean"]["mae"] for f in sel["backtest"][win["config"]]["folds"]]
+        default_mae = sum(default_folds) / len(default_folds)
+        result = tune.run(P, win["family"], win["trend"], device, args.trials, default_folds)
         (reports / "tuning.json").write_text(json.dumps(result, indent=2, default=str))
         print(f"tuning: default ${default_mae:.2f} -> best ${result.get('best_mae', default_mae):.2f}")
 

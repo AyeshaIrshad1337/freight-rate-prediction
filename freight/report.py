@@ -262,9 +262,12 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
         + f". In November–December this touches {pct(eda['cold_start_cities']['share'])} of loads.")
     B.figure(F / "model_03_cold_cities.png", "Error on loads touching cities removed from training.")
     if tun and tun.get("tuned"):
-        verdict = ("kept" if tun["improved"] else "not kept: the defaults scored as well")
-        B.p(f"<b>Tuning.</b> {tun['n_trials']} Optuna trials on the same backtest folds moved the backtest MAE from "
-            f"{money(tun['default_mae'])} to {money(tun['best_mae'])}; the tuned parameters were {verdict}.")
+        verdict = ("kept: they were better in a paired fold-by-fold test" if tun["improved"] else
+                   "not kept: the gain was inside the fold-to-fold noise (paired test), and the best of many noisy trials "
+                   "beats the defaults by luck alone")
+        B.p(f"<b>Tuning.</b> {tun['n_trials']} Optuna trials for {LABELS[tun['family']]} on the same backtest folds moved the "
+            f"backtest MAE from {money(tun['default_mae'])} to {money(tun['best_mae'])}; the tuned parameters were {verdict}. "
+            "Because the trials reuse the selection folds, that number is optimistic; the holdout above is the honest estimate.")
 
     # ---------------------------------------------------------------- final model
     B.h1("5. The final model on the two-month holdout")

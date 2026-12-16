@@ -1,8 +1,9 @@
 """Bounded hyperparameter search for the chosen family, on the same rolling-origin folds.
 
 Run with `python -m freight tune --device cuda --trials 30`. Trials that are clearly worse
-after the first folds are pruned. The tuned parameters are used only if they beat the
-defaults' backtest MAE.
+after the first folds are pruned. The tuned parameters are used only if they are reliably
+better than the defaults fold by fold (the same paired test model selection uses): the best of
+many noisy trials nearly always edges out the defaults by luck alone.
 """
 from __future__ import annotations
 
@@ -44,7 +45,16 @@ SPACES = {
 }
 
 
-def run(P: Prepared, family: str, trend: str, device: str, n_trials: int, default_mae: float, log=print) -> dict:
+def keep_tuned(tuned_folds, default_folds) -> bool:
+    """True when the tuned parameters beat the defaults by more than one standard error of the
+    per-fold MAE gaps."""
+    gap = np.asarray(tuned_folds, float) - np.asarray(default_folds, float)
+    se = gap.std(ddof=1) / np.sqrt(len(gap))
+    return bool(gap.mean() < -se)
+
+
+def run(P: Prepared, family: str, trend: str, device: str, n_trials: int, default_folds: list[float],
+        log=print) -> dict:
     import optuna
 
     if family not in SPACES:
@@ -60,6 +70,7 @@ def run(P: Prepared, family: str, trend: str, device: str, n_trials: int, defaul
             trial.report(float(np.mean(maes)), step)
             if trial.should_prune():
                 raise optuna.TrialPruned()
+        trial.set_user_attr("fold_mae", maes)
         return float(np.mean(maes))
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -69,10 +80,14 @@ def run(P: Prepared, family: str, trend: str, device: str, n_trials: int, defaul
     study.optimize(objective, n_trials=n_trials,
                    callbacks=[lambda s, t: log(f"trial {t.number:3d} {t.state.name:8s} "
                                                f"{'' if t.value is None else f'MAE ${t.value:.2f}'}  best ${s.best_value:.2f}")])
-    improved = study.best_value < default_mae
+    default_mae = float(np.mean(default_folds))
+    best_folds = study.best_trial.user_attrs["fold_mae"]
+    improved = keep_tuned(best_folds, default_folds)
     return {
         "family": family, "trend": trend, "tuned": True, "n_trials": n_trials,
         "default_mae": default_mae, "best_mae": study.best_value, "improved": improved,
+        "default_fold_mae": list(default_folds), "best_fold_mae": best_folds,
+        "rule": "tuned parameters are kept only if their per-fold MAE gap to the defaults is below minus one standard error",
         "best_params": study.best_params if improved else {},
         "trials": [{"number": t.number, "state": t.state.name, "value": t.value, "params": t.params} for t in study.trials],
     }
