@@ -19,14 +19,14 @@ BLUE, ORANGE, AQUA = config.SERIES[0], config.SERIES[1], config.SERIES[2]
 
 
 def reference_residuals(df: pd.DataFrame) -> pd.Series:
-    """log(rate) minus a log-linear fit with no time terms: what the inputs leave unexplained."""
+    """log(rate) minus a log-linear fit with no time terms: what the inputs leave unexplained.
+    quote_signal is left out because its effect flips sign by month (H9)."""
     X = np.column_stack([
         np.ones(len(df)),
         np.log(df["distance"].to_numpy(float)),
         (df["equipment"] == "Reefer").to_numpy(float),
         (df["equipment"] == "Flatbed").to_numpy(float),
         df["market_index"].to_numpy(float),
-        df["quote_signal"].to_numpy(float),
         (df["weight"].fillna(df["weight"].median()) / 1e4).to_numpy(float),
     ])
     y = np.log(df[config.TARGET].to_numpy(float))
@@ -208,7 +208,7 @@ def fig_market_and_drift(train_raw, valid_raw, clean, out_dir) -> dict:
     b.text(dates[-1], intercept + slope * tt[-1] + 0.006, f"trend +{100 * slope * 30:.2f}% a month", ha="right", fontsize=9)
     b.set_ylabel("Weekly mean residual (log)")
     b.set_title("Rates drift up through the year in a way no input explains")
-    plots.subtitle(fig, "Bottom: log(rate) minus a fit on distance, equipment, market index, quote signal and weight, clean training rows. "
+    plots.subtitle(fig, "Bottom: log(rate) minus a fit on distance, equipment, market index and weight, clean training rows. "
                         "The drift has to be handled when predicting Nov-Dec.")
     plots.save(fig, "eda_05_market_index_and_drift", out_dir)
     return stats
@@ -328,6 +328,87 @@ def fig_shift(tr, va, daily, out_dir) -> dict:
             "top_features": imp.sort_values(ascending=False).round(3).to_dict()}
 
 
+def fig_quarter_cycle(clean, out_dir) -> dict:
+    """H8: after removing the yearly drift, is there a cycle inside each quarter?"""
+    resid = reference_residuals(clean)
+    t = (clean["date"] - clean["date"].min()).dt.days.to_numpy(float)
+    slope, intercept = np.polyfit(t, resid.to_numpy(), 1)
+    detrended = resid - (intercept + slope * t)
+    period = clean["date"].dt.to_period("Q")
+    day_q = (clean["date"] - period.dt.start_time).dt.days
+    month_q = (clean["date"].dt.month - 1) % 3 + 1
+    week_q = (day_q // 7).clip(upper=12)
+    profile = detrended.groupby([period.astype(str), week_q]).mean().unstack(0)
+    by_month = detrended.groupby([period.astype(str), month_q]).mean().unstack(0)
+    full = [q for q in profile.columns if q != "2025Q4"]
+    corr = profile[full].corr()
+    stats = {
+        "trend_per_30_days": float(slope * 30),
+        "mean_by_month_of_quarter": {q: {int(m): round(float(v), 4) for m, v in by_month[q].dropna().items()}
+                                     for q in by_month.columns},
+        "profile_correlation_min": float(corr.where(~np.eye(len(full), dtype=bool)).min().min()),
+        "variance": {"raw": float(resid.var()), "after_trend": float(detrended.var()),
+                     "after_trend_and_month_of_quarter":
+                         float((detrended - detrended.groupby(month_q).transform("mean")).var())},
+    }
+    fig, ax = plots.new_figure(width=10, height=4.8)
+    colors = {"2025Q1": config.SERIES[0], "2025Q2": config.SERIES[1], "2025Q3": config.SERIES[2]}
+    for q in profile.columns:
+        days = profile.index * 7 + 3
+        if q in colors:
+            ax.plot(days, profile[q], color=colors[q], linewidth=2, marker="o", markersize=4, label=q.replace("2025", ""))
+        else:
+            ax.plot(days, profile[q], color=config.CONTEXT_GRAY, linewidth=2, marker="o", markersize=4,
+                    label="Q4 (October only)")
+    ax.axhline(0, color=config.AXIS, linewidth=1)
+    ax.set_xlabel("Day of quarter (weekly means)")
+    ax.set_ylabel("Residual after the drift (log)")
+    ax.legend(loc="upper left")
+    ax.set_title("Rates rise through the last month of every quarter, and December ends Q4")
+    plots.subtitle(fig, "Clean training rows: log(rate) minus the no-time fit of eda_05 and its linear drift. "
+                        f"Quarter profiles correlate at least {stats['profile_correlation_min']:.2f} with each other.")
+    plots.save(fig, "eda_10_quarter_cycle", out_dir)
+    return stats
+
+
+def fig_quote_signal_regimes(tr, va, out_dir) -> dict:
+    """H9: quote_signal tracks rate per mile almost exactly, but the sign flips by month and in
+    some months there is no link at all. Its correlation with distance needs no labels, so it
+    shows which regime November and December are in."""
+    both = pd.concat([tr.assign(period="train"), va.assign(period="validation")], ignore_index=True)
+    month = both["date"].dt.to_period("M")
+    rpm = both[config.TARGET] / both["distance"]
+    with_rate = {str(m): float(g["quote_signal"].corr(rpm.loc[g.index]))
+                 for m, g in both[both["period"] == "train"].groupby(month)}
+    with_dist = {str(m): float(np.corrcoef(g["quote_signal"], np.log(g["distance"]))[0, 1])
+                 for m, g in both.groupby(month)}
+    fig, (a, b) = plots.new_figure(1, 2, width=12, height=4.8, sharey=True)
+    labels = [pd.Period(m).strftime("%b") for m in with_dist]
+    a.bar(labels[:len(with_rate)], list(with_rate.values()), color=BLUE, width=0.7)
+    a.set_title("Link to rate per mile (labelled months)")
+    a.set_ylabel("Correlation with quote_signal")
+    colors = [BLUE if m in with_rate else ORANGE for m in with_dist]
+    b.bar(labels, list(with_dist.values()), color=colors, width=0.7)
+    b.set_title("Link to log distance (needs no labels)")
+    for ax in (a, b):
+        ax.axhline(0, color=config.AXIS, linewidth=1)
+        ax.set_ylim(-1.1, 1.45)
+        ax.set_yticks([-1, -0.5, 0, 0.5, 1])
+    for m in ("2025-08", "2025-11", "2025-12"):
+        i = list(with_dist).index(m)
+        b.text(i, 0.05, f"{with_dist[m]:+.2f}", ha="center", va="bottom", rotation=90, fontsize=9, color=config.INK)
+    from matplotlib.patches import Patch
+    b.legend(handles=[Patch(color=BLUE, label="Training months"), Patch(color=ORANGE, label="Validation months (to predict)")],
+             loc="upper left")
+    fig.suptitle("quote_signal flips sign month to month, and in Aug, Nov and Dec it carries nothing",
+                 y=1.02, fontsize=14, fontweight="bold")
+    plots.subtitle(fig, "Clean training rows and all validation rows. Inside a month quote_signal tracks rate per mile at "
+                        "|r| = 0.99, so it also tracks distance. In Nov-Dec it tracks neither: it is left out of every model.")
+    plots.save(fig, "eda_11_quote_signal_regimes", out_dir)
+    return {"corr_with_rate_per_mile": {k: round(v, 3) for k, v in with_rate.items()},
+            "corr_with_log_distance": {k: round(v, 3) for k, v in with_dist.items()}}
+
+
 def calendar_effects(clean) -> dict:
     resid = reference_residuals(clean)
     hol = {"New Year": "2025-01-01", "Memorial Day": "2025-05-26", "Independence Day": "2025-07-04", "Labor Day": "2025-09-01"}
@@ -363,6 +444,8 @@ def run(data_dir=config.DATA_DIR, out_dir=config.FIGURES_DIR, summary_path=confi
         "december_lane": fig_december_lane(clean, out_dir),
         "train_vs_validation_shift": fig_shift(tr, va, daily, out_dir),
         "H7_calendar": calendar_effects(clean),
+        "H8_quarter_cycle": fig_quarter_cycle(clean, out_dir),
+        "H9_quote_signal": fig_quote_signal_regimes(clean, va, out_dir),
     }
     Path(summary_path).parent.mkdir(parents=True, exist_ok=True)
     Path(summary_path).write_text(json.dumps(summary, indent=2, default=str))

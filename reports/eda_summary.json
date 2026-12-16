@@ -87,9 +87,9 @@
       "2025-11": 0.919,
       "2025-12": 0.9344
     },
-    "residual_slope_per_30_days": 0.0063280538158807485,
-    "residual_first_month": -0.032734455409411896,
-    "residual_last_month": 0.0268047126052387
+    "residual_slope_per_30_days": 0.006240195918079564,
+    "residual_first_month": -0.03294736727191024,
+    "residual_last_month": 0.024553990392336772
   },
   "H4_distance": {
     "road_factor_median": 1.1822307771142353,
@@ -123,44 +123,101 @@
     "dry_van_max": 934.37
   },
   "train_vs_validation_shift": {
-    "adversarial_auc": 0.8361772118055555,
-    "adversarial_auc_without_market_index": 0.7063558932291667,
+    "adversarial_auc": 0.6571736189236111,
+    "adversarial_auc_without_market_index": 0.4652133463541667,
     "top_features": {
-      "market_index": 0.618,
-      "market_index_dev": 0.103,
-      "quote_signal": 0.092,
-      "distance": 0.037,
-      "delivery_lat": 0.027,
-      "haversine": 0.027,
-      "equipment": 0.026,
-      "pickup_lat": 0.021
+      "market_index": 0.368,
+      "day_of_quarter": 0.349,
+      "day_of_month": 0.133,
+      "days_to_quarter_end": 0.104,
+      "market_index_dev": 0.04,
+      "delivery_lat": 0.003,
+      "pickup_lat": 0.001,
+      "pickup_lon": 0.001
     }
   },
   "H7_calendar": {
     "New Year": {
-      "within_3_days": -0.03612113231771373,
-      "same_month": -0.032734455409411896
+      "within_3_days": -0.036518066109106295,
+      "same_month": -0.03294736727191024
     },
     "Memorial Day": {
-      "within_3_days": -3.120834404975002e-05,
-      "same_month": -0.0028108239846666937
+      "within_3_days": -0.0022098875027589046,
+      "same_month": -0.004876721728895219
     },
     "Independence Day": {
-      "within_3_days": 0.004621986884989555,
-      "same_month": 0.005566088039794072
+      "within_3_days": 0.0022142917440552174,
+      "same_month": 0.00345810467785945
     },
     "Labor Day": {
-      "within_3_days": 0.009062311651197051,
-      "same_month": 0.028024394531216412
+      "within_3_days": 0.009842914689077643,
+      "same_month": 0.02994995250092999
     },
     "day_of_week": {
       "0": 0.0023,
       "1": -0.0002,
       "2": -0.0017,
-      "3": -0.0022,
+      "3": -0.0021,
       "4": -0.0007,
-      "5": 0.0009,
-      "6": 0.0018
+      "5": 0.0008,
+      "6": 0.0017
+    }
+  },
+  "H8_quarter_cycle": {
+    "trend_per_30_days": 0.006240195918079564,
+    "mean_by_month_of_quarter": {
+      "2025Q1": {
+        "1": -0.0047,
+        "2": -0.0063,
+        "3": 0.014
+      },
+      "2025Q2": {
+        "1": -0.0059,
+        "2": -0.0016,
+        "3": 0.0189
+      },
+      "2025Q3": {
+        "1": -0.0059,
+        "2": -0.0132,
+        "3": 0.0078
+      },
+      "2025Q4": {
+        "1": -0.004
+      }
+    },
+    "profile_correlation_min": 0.8587223381111992,
+    "variance": {
+      "raw": 0.0015333518049292652,
+      "after_trend": 0.0012020752231348979,
+      "after_trend_and_month_of_quarter": 0.0011212078721307593
+    }
+  },
+  "H9_quote_signal": {
+    "corr_with_rate_per_mile": {
+      "2025-01": 0.996,
+      "2025-02": 0.996,
+      "2025-03": 0.997,
+      "2025-04": -0.993,
+      "2025-05": -0.994,
+      "2025-06": 0.997,
+      "2025-07": -0.994,
+      "2025-08": -0.02,
+      "2025-09": 0.997,
+      "2025-10": -0.994
+    },
+    "corr_with_log_distance": {
+      "2025-01": -0.82,
+      "2025-02": -0.814,
+      "2025-03": -0.794,
+      "2025-04": 0.808,
+      "2025-05": 0.824,
+      "2025-06": -0.797,
+      "2025-07": 0.808,
+      "2025-08": 0.017,
+      "2025-09": -0.803,
+      "2025-10": 0.821,
+      "2025-11": 0.009,
+      "2025-12": 0.013
     }
   }
 }

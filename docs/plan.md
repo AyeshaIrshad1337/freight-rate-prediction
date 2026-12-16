@@ -125,8 +125,23 @@ python score.py --predictions validation_predictions.csv --december-predictions 
 | H3 | Confirmed | Within-day std 0.025 against between-day 0.167; the within-day deviation is unrelated to geography or equipment |
 | H4 | Rejected | High stated/straight-line ratios are short lanes; there the stated distance is 1.12x the lane median and so is the rate. Distances are kept as given |
 | H5 | Confirmed | 677 rows (1.4%) at about x3.4 and x0.28; none between the body (inside +-0.3) and the cut at x1.8 |
-| H6 | Confirmed | Residual rises about 0.63% a month, January -3.3% to October +2.7%; rolling market index does not explain it |
+| H6 | Confirmed | Residual rises about 0.62% a month, January -3.3% to October +2.5%; rolling market index does not explain it |
 | H7 | Rejected | Residuals within 3 days of holidays match their month; day-of-week effect under 0.3% |
+| H8 | Confirmed (found after H6) | After removing the drift, rates climb about 3% over the last 25 days of every quarter and fall back at the start of the next (eda_10). Q1–Q3 profiles correlate 0.86 or more. Mean residual by month of quarter: first -0.5%, last +0.8% to +1.9%. It also biases the drift slope by where a training window ends: fitted to the end of June the slope is +1.19% a month, to the end of August +0.53% |
+| H9 | Confirmed (found while debugging the August fold) | quote_signal tracks rate per mile at r = +0.99 in Jan, Feb, Mar, Jun and Sep, at r = -0.99 in Apr, May, Jul and Oct, and not at all in August (eda_11). Its correlation with log distance needs no labels and follows the same pattern: -0.8 / +0.8 / +0.02 in August, and +0.01 in both November and December, where its mean is also equal across equipment. In the months we must predict it carries nothing |
+
+**H8, response.** Day of month, day of quarter and days to quarter end are features; ridge gets a spline on days to quarter end (the rise is curved); the drift-slope regression gets first- and last-month-of-quarter terms so the slope is not pulled by where the window stops. December is the last month of Q4, so the chart carries the rise.
+
+**H9, response.** quote_signal is dropped from every model, from the drift-slope regression and from the EDA reference fit. A model that learns either sign is wrong in Nov–Dec, and the trees were using the new calendar features to guess the month's sign. The August fold is the only labelled month in the Nov–Dec regime, so it is the fold to watch. quote_signal was also most of the train/validation shift: with it gone the adversarial AUC falls from 0.84 to 0.66, and to 0.47 (chance) once market_index is left out too.
+
+**Effect on the backtest** (clean-row MAE, rolling folds Jul–Oct, and the Sep–Oct holdout trained to August; CPU, default parameters):
+
+| Model | Before H8/H9 | After | August fold before / after | Holdout before / after |
+|---|---|---|---|---|
+| ridge, linear drift | $57.56 ± 12.14 | $45.56 ± 3.56 | $49.0 / $41.0 | $54.28 / $46.73 |
+| LightGBM, linear drift | $60.93 ± 16.82 | $37.47 ± 4.68 | $83.8 / $37.5 | $44.55 / $34.90 |
+
+Hindsight check: H8 was found in residuals over the training months, not in fold scores. The ridge spline came second: plain linear calendar terms made ridge's holdout worse ($57.68), because the rise is curved; the spline (6 knots, set once) replaced them and was not tuned further. H9 was found because the August fold was an outlier; the decision to drop quote_signal rests on the label-free test on Nov–Dec, not on the fold score.
 
 ## 10. Where things run
 
