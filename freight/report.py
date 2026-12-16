@@ -49,6 +49,7 @@ class Builder:
     def __init__(self):
         self.s = _styles()
         self.story = []
+        self.figures = 0
 
     def h1(self, t): self.story.append(Paragraph(t, self.s["h1"]))
     def h2(self, t): self.story.append(Paragraph(t, self.s["h2"]))
@@ -66,7 +67,8 @@ class Builder:
         from reportlab.lib.utils import ImageReader
         w, h = ImageReader(str(path)).getSize()
         img = Image(str(path), width=width, height=width * h / w)
-        self.story.append(KeepTogether([img, Paragraph(caption, self.s["caption"])]))
+        self.figures += 1
+        self.story.append(KeepTogether([img, Paragraph(f"Figure {self.figures}. {caption}", self.s["caption"])]))
 
     def table(self, rows, widths, header=True):
         data = [[Paragraph(str(c), self.s["cellb" if (header and i == 0) else "cell"]) for c in r] for i, r in enumerate(rows)]
@@ -124,13 +126,17 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
         f"{pct(eda['H3_H6_market_index_and_drift']['residual_slope_per_30_days'], 2)} a month) that no input explains. "
         f"Removing it and extrapolating it cut the holdout error of {LABELS[drift['family']]} from "
         f"{money(drift['holdout']['feature']['clean']['mae'])} to {money(drift['holdout']['linear']['clean']['mae'])}.",
+        "<b>An input that cannot be trusted:</b> the quote signal predicts rate per mile almost perfectly inside a month, but its "
+        "sign changes from month to month and it carries nothing in November–December (shown without using any labels). "
+        "No model uses it.",
     ])
 
     # ---------------------------------------------------------------- data
     B.h1("1. What the data shows")
     B.p(f"48,000 labelled loads from {eda['date_range']['train'][0]} to {eda['date_range']['train'][1]}, 12,000 loads to predict "
         f"from {eda['date_range']['validation'][0]} to {eda['date_range']['validation'][1]}. Each load has a lane (two cities with "
-        "coordinates), distance, equipment, weight, date, a market index and a quote signal.")
+        "coordinates), distance, equipment, weight, date, a market index and a quote signal. The quote signal turns out to be "
+        "unusable for the months to predict (below), so no model uses it.")
     B.bullets([
         f"<b>Distance sets the price.</b> Rate grows almost in proportion to distance; per mile it falls from "
         f"{money(rs['rpm_under_150mi'])} under 150 miles to {money(rs['rpm_over_2000mi'])} over 2,000.",
@@ -140,17 +146,28 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
         "January's level in November–December.",
         f"<b>Rates drift upward</b> by about {pct(eda['H3_H6_market_index_and_drift']['residual_slope_per_30_days'], 2)} a month "
         "after accounting for every input; the rolling market index does not explain it.",
+        f"<b>Rates also rise at every quarter end.</b> With the drift removed, the last weeks of each quarter run about 3% above "
+        f"its start, and the shape repeats across Q1–Q3 (profiles correlate {eda['H8_quarter_cycle']['profile_correlation_min']:.2f} "
+        "or more). December is the end of Q4, so the model gets the position in the quarter as an input.",
+        f"<b>The quote signal flips sign by month.</b> Inside a month it tracks rate per mile almost exactly (|r| = 0.99), but the sign "
+        f"is positive in some months, negative in others and zero in August. Its link to distance, which needs no labels, is "
+        f"{eda['H9_quote_signal']['corr_with_log_distance']['2025-11']:+.2f} in November and "
+        f"{eda['H9_quote_signal']['corr_with_log_distance']['2025-12']:+.2f} in December: the months to predict are in the "
+        "no-signal regime, so it is dropped from every model.",
         f"<b>{pct(eda['cold_start_cities']['share'])} of the loads to predict touch a city never seen in training</b> "
         f"({', '.join(eda['cold_start_cities']['validation_only_cities'])}). Geography therefore enters the model as coordinates, "
         "never as city names.",
         f"<b>The two files differ mainly in market level.</b> A classifier telling training rows from validation rows reaches AUC "
-        f"{eda['train_vs_validation_shift']['adversarial_auc']:.2f}, mostly from the market index.",
+        f"{eda['train_vs_validation_shift']['adversarial_auc']:.2f}, mostly from the market index; without it, "
+        f"{eda['train_vs_validation_shift']['adversarial_auc_without_market_index']:.2f} (chance).",
         "<b>No holiday or day-of-week effect</b> worth modelling: residuals near New Year, Memorial Day, July 4 and Labor Day "
         "match their month, and day-of-week effects are under 0.3%.",
     ])
-    B.figure(F / "eda_03_rate_vs_distance.png", "Figure 1. Rate against distance by equipment (left) and median rate per mile by distance band (right).")
-    B.figure(F / "eda_05_market_index_and_drift.png", "Figure 2. Daily market index (top) and the unexplained weekly drift in rates (bottom).")
-    B.figure(F / "eda_07_cities.png", "Figure 3. Cities in training and the eight that appear only in the loads to predict.", width=5.6 * inch)
+    B.figure(F / "eda_03_rate_vs_distance.png", "Rate against distance by equipment (left) and median rate per mile by distance band (right).")
+    B.figure(F / "eda_05_market_index_and_drift.png", "Daily market index (top) and the unexplained weekly drift in rates (bottom).")
+    B.figure(F / "eda_10_quarter_cycle.png", "Rates inside each quarter after the drift is removed: weekly means, one line per quarter.")
+    B.figure(F / "eda_11_quote_signal_regimes.png", "The quote signal's link to rate per mile by month (left) and to distance, which needs no labels, for every month including the two to predict (right).")
+    B.figure(F / "eda_07_cities.png", "Cities in training and the eight that appear only in the loads to predict.", width=5.6 * inch)
 
     # ---------------------------------------------------------------- data quality
     B.h1("2. Data-quality issues and how each was handled")
@@ -179,8 +196,8 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
          f"{lab['rows_between_0_3_and_threshold']} rows between them and the body",
          f"Dropped from training (cut at x{lab['threshold_multiple']:.1f}); scored separately"],
     ], [1.15 * inch, 1.15 * inch, 2.75 * inch, 1.75 * inch])
-    B.figure(F / "eda_02_label_outliers.png", "Figure 4. Actual rate against the rate expected from distance, equipment, market and month. The orange clusters are dropped from training.")
-    B.figure(F / "eda_04_weight.png", "Figure 5. Weights stop at 47,500 lb; negative weights, flipped, match the positive ones.")
+    B.figure(F / "eda_02_label_outliers.png", "Actual rate against the rate expected from distance, equipment, market and month. The orange clusters are dropped from training.")
+    B.figure(F / "eda_04_weight.png", "Weights stop at 47,500 lb; negative weights, flipped, match the positive ones.")
 
     # ---------------------------------------------------------------- validation
     B.h1("3. Validation approach and data split")
@@ -195,7 +212,7 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
         "November–December. Used to choose how to handle the drift and to report the final error.",
         f"<b>Cold-city test.</b> {config.COLD_CITY_COUNT} random cities are removed from January–August training, and the model is "
         f"scored on their September–October loads; {config.COLD_CITY_REPEATS} repeats.",
-        "<b>Adversarial validation.</b> Measures how far the November–December inputs shift from training (Figure 6).",
+        "<b>Adversarial validation.</b> Measures how far the November–December inputs shift from training (figure at the end of this section).",
         "<b>Inside every fit,</b> boosting models early-stop on the latest 15% of their training days, never on shuffled rows, "
         "then refit on all their training rows with the chosen number of trees.",
         "<b>Corrupted labels</b> are removed from every training set. Test errors are reported on all test rows and on clean rows; "
@@ -206,7 +223,7 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
             f"{money(split['random_kfold_mae'])} under shuffled 5-fold cross-validation but {money(split['rolling_mae'])} on the "
             f"time-ordered backtest. A random split would have overstated accuracy by "
             f"{pct(split['rolling_mae'] / split['random_kfold_mae'] - 1, 0)}.")
-    B.figure(F / "eda_09_train_vs_validation_shift.png", "Figure 6. Market index in training and validation (left); what separates the two files (right).")
+    B.figure(F / "eda_09_train_vs_validation_shift.png", "Market index in training and validation (left); what separates the two files (right).")
 
     # ---------------------------------------------------------------- selection
     B.h1("4. Choosing the model")
@@ -227,12 +244,12 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
         B.p("Skipped in this run: " + "; ".join(f"{LABELS[k]} ({v})" for k, v in sel["skipped"].items()) + ".")
     B.p(f"<b>Rule, applied as written:</b> {win['rule']}. Configurations tied with the best: "
         f"{', '.join(win['tied_with_best'])}. Chosen: <b>{chosen_name}</b>.")
-    B.figure(F / "model_01_backtest_comparison.png", "Figure 7. Backtest error per model; grey dots are single test months.")
-    B.figure(F / "model_02_drift_handling.png", f"Figure 8. Three ways of handling the drift, for {LABELS[drift['family']]}.")
+    B.figure(F / "model_01_backtest_comparison.png", "Backtest error per model; grey dots are single test months.")
+    B.figure(F / "model_02_drift_handling.png", f"Three ways of handling the drift, for {LABELS[drift['family']]}.")
     cold = sel["cold_city"]
     B.p("Cities never seen in training cost little extra error, because the model uses coordinates rather than names: "
         + "; ".join(f"{LABELS[k[:-1].split('[')[0]]} {money(v['cold_mae'])} unseen vs {money(v['warm_mae'])} seen" for k, v in cold.items()) + ".")
-    B.figure(F / "model_03_cold_cities.png", "Figure 9. Error on loads touching cities removed from training.")
+    B.figure(F / "model_03_cold_cities.png", "Error on loads touching cities removed from training.")
     if tun and tun.get("tuned"):
         verdict = ("kept" if tun["improved"] else "not kept: the defaults scored as well")
         B.p(f"<b>Tuning.</b> {tun['n_trials']} Optuna trials on the same backtest folds moved the backtest MAE from "
@@ -240,9 +257,9 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
 
     # ---------------------------------------------------------------- final model
     B.h1("5. The final model on the two-month holdout")
-    B.figure(F / "model_04_holdout_fit.png", "Figure 10. Predicted against actual rate, and the error distribution, September–October holdout.")
-    B.figure(F / "model_05_error_by_segment.png", "Figure 11. Holdout error by equipment, distance and month.")
-    B.figure(F / "model_06_feature_importance.png", "Figure 12. Features the model relies on.", width=5.4 * inch)
+    B.figure(F / "model_04_holdout_fit.png", "Predicted against actual rate, and the error distribution, September–October holdout.")
+    B.figure(F / "model_05_error_by_segment.png", "Holdout error by equipment, distance and month.")
+    B.figure(F / "model_06_feature_importance.png", "Features the model relies on.", width=5.4 * inch)
 
     # ---------------------------------------------------------------- predictions
     B.h1("6. Predictions")
@@ -254,12 +271,12 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
     dl = eda["december_lane"]
     dec = pred["december"]
     B.p(f"<b>December chart.</b> The fixed lane (Lexington to Fort Wayne, 360 miles, Dry Van, 32,000 lb) has no market inputs "
-        "in its file. Coordinates come from the city table; the market index and quote signal for each date are the means of that "
+        "in its file. Coordinates come from the city table; the market index for each date is the mean of that "
         "date's rows in validation.csv, which are inputs, not labels. Predictions run from "
         f"{money(dec['min'])} to {money(dec['max'])}; the {dl['dry_van_loads']} Dry Van loads on this lane in training paid "
         f"{money(dl['dry_van_min'])} to {money(dl['dry_van_max'])} (median {money(dl['dry_van_median'])}).")
-    B.figure(F / "candidate_december.png", "Figure 13. The fixed December chart, produced by the provided score.py.")
-    B.figure(F / "model_07_december_in_context.png", "Figure 14. December predictions against the lane's history, and the daily market index that shapes them.")
+    B.figure(F / "candidate_december.png", "The fixed December chart, produced by the provided score.py.")
+    B.figure(F / "model_07_december_in_context.png", "December predictions against the lane's history, and the daily market index that shapes them.")
 
     # ---------------------------------------------------------------- limits
     B.h1("7. Limits and next steps")
@@ -270,6 +287,8 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
         "way. They cannot be predicted; the model predicts the clean rate, which is the right choice for absolute error.",
         "The scoring metric was not stated. The model predicts close to the median rate, which suits MAE and MAPE; under RMSE, "
         "a small upward shift would help on rows with corrupted labels.",
+        "The quarter-end rise is measured on three quarters. December also has holidays, which the training months cannot show, "
+        "so the late-December part of the chart rests on the quarter pattern alone.",
         "With more history, a seasonal term (one year of data cannot separate seasonality from trend) and lane-level effects "
         "learned with shrinkage would be the next things to test.",
     ])
