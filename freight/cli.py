@@ -34,6 +34,7 @@ def main(argv=None) -> None:
     sub.add_parser("train")
     sub.add_parser("predict")
     sub.add_parser("splitcheck")
+    sub.add_parser("figures", help="redraw the selection figures from reports/selection.json")
     sub.add_parser("report")
     allp = sub.add_parser("all")
     allp.add_argument("--trials", type=int, default=30)
@@ -65,6 +66,12 @@ def main(argv=None) -> None:
         families = getattr(args, "families", None) or select.FAMILY_ORDER
         summary = select.run(P, device, figures, families=families)
         select.write(summary, reports / "selection.json")
+
+    if args.command == "figures":
+        from freight import select
+        select.redraw(P, json.loads((reports / "selection.json").read_text()), device, figures)
+        print(f"redrew selection figures in {figures}")
+        return
 
     if args.command in ("tune", "all"):
         from freight import tune

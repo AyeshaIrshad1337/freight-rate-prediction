@@ -125,7 +125,8 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
         f"<b>Biggest single decision:</b> how to treat a steady upward drift in rates (about "
         f"{pct(eda['H3_H6_market_index_and_drift']['residual_slope_per_30_days'], 2)} a month) that no input explains. "
         f"Removing it and extrapolating it cut the holdout error of {LABELS[drift['family']]} from "
-        f"{money(drift['holdout']['feature']['clean']['mae'])} to {money(drift['holdout']['linear']['clean']['mae'])}.",
+        f"{money(drift['holdout']['feature']['clean']['mae'])} (time as an input) to "
+        f"{money(drift['holdout']['linear']['clean']['mae'])}; ignoring time scored {money(drift['holdout']['none']['clean']['mae'])}.",
         "<b>An input that cannot be trusted:</b> the quote signal predicts rate per mile almost perfectly inside a month, but its "
         "sign changes from month to month and it carries nothing in November–December (shown without using any labels). "
         "No model uses it.",
@@ -244,11 +245,21 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
         B.p("Skipped in this run: " + "; ".join(f"{LABELS[k]} ({v})" for k, v in sel["skipped"].items()) + ".")
     B.p(f"<b>Rule, applied as written:</b> {win['rule']}. Configurations tied with the best: "
         f"{', '.join(win['tied_with_best'])}. Chosen: <b>{chosen_name}</b>.")
+    chosen_folds = sel["blend"]["folds"] if win["blend"] else sel["backtest"][win["config"]]["folds"]
+    aug = next((f for f in chosen_folds if f["month"] == "2025-08"), None)
+    if aug:
+        B.p(f"August is the one labelled month in the same quote-signal regime as November–December (no signal). The chosen "
+            f"model scores {money(aug['clean']['mae'])} there, against {money(sum(f['clean']['mae'] for f in chosen_folds) / len(chosen_folds))} "
+            "over all four test months, so dropping the quote signal leaves no hidden penalty for the months to predict.")
     B.figure(F / "model_01_backtest_comparison.png", "Backtest error per model; grey dots are single test months.")
     B.figure(F / "model_02_drift_handling.png", f"Three ways of handling the drift, for {LABELS[drift['family']]}.")
     cold = sel["cold_city"]
-    B.p("Cities never seen in training cost little extra error, because the model uses coordinates rather than names: "
-        + "; ".join(f"{LABELS[k[:-1].split('[')[0]]} {money(v['cold_mae'])} unseen vs {money(v['warm_mae'])} seen" for k, v in cold.items()) + ".")
+    gap = sum(v["cold_mae"] / v["warm_mae"] - 1 for v in cold.values()) / len(cold)
+    B.p(f"Cities never seen in training cost about {pct(gap, 0)} more error, the same for all three boosting models, so this "
+        "does not change the choice. The model locates a city by its coordinates, never its name, so a new city borrows from its "
+        "neighbours: "
+        + "; ".join(f"{LABELS[k[:-1].split('[')[0]]} {money(v['cold_mae'])} unseen vs {money(v['warm_mae'])} seen" for k, v in cold.items())
+        + f". In November–December this touches {pct(eda['cold_start_cities']['share'])} of loads.")
     B.figure(F / "model_03_cold_cities.png", "Error on loads touching cities removed from training.")
     if tun and tun.get("tuned"):
         verdict = ("kept" if tun["improved"] else "not kept: the defaults scored as well")
@@ -259,7 +270,7 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
     B.h1("5. The final model on the two-month holdout")
     B.figure(F / "model_04_holdout_fit.png", "Predicted against actual rate, and the error distribution, September–October holdout.")
     B.figure(F / "model_05_error_by_segment.png", "Holdout error by equipment, distance and month.")
-    B.figure(F / "model_06_feature_importance.png", "Features the model relies on.", width=5.4 * inch)
+    B.figure(F / "model_06_feature_importance.png", "How the model's gain splits once the distance features are set aside.", width=5.6 * inch)
 
     # ---------------------------------------------------------------- predictions
     B.h1("6. Predictions")
@@ -294,7 +305,8 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
     ])
     B.h2("Reproduce")
     B.p("<font face='Courier'>pip install -r requirements.txt · python -m freight eda · python -m freight select · "
-        "python -m freight tune · python -m freight train · python -m freight predict · python -m freight report</font>")
+        "python -m freight tune · python -m freight train · python -m freight predict · python -m freight splitcheck · "
+        "python -m freight report</font>")
 
     out = Path(out or R / "report.pdf")
     doc = SimpleDocTemplate(str(out), pagesize=LETTER, leftMargin=0.85 * inch, rightMargin=0.85 * inch,

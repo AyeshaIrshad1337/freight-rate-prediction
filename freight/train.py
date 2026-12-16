@@ -99,11 +99,15 @@ def figure_december(P: Prepared, dec_pred, out_dir: Path) -> None:
     plots.dollars(a)
     a.set_ylabel("Rate")
     a.legend(loc="upper left")
-    a.set_title("December predictions sit inside the lane's history")
+    a.set_title("December predictions sit inside the lane's history and rise into the quarter end")
     mi = P.december["market_index"].to_numpy()
     b.plot(dates, mi, color=ORANGE, marker="o", markersize=3.5)
     b.set_ylabel("Market index (Dec, from validation.csv)")
-    b.set_title("The day-to-day shape follows the market index for each December day")
-    plots.subtitle(fig, "Only the date changes across December; the market index and quote signal for each date are the means of "
-                        "that date's rows in validation.csv (inputs, not labels).")
+    b.set_title("The day-to-day wiggle follows the market index for each December day")
+    import matplotlib.dates as mdates
+    b.xaxis.set_major_locator(mdates.DayLocator(bymonthday=[1, 8, 15, 22, 29]))
+    b.xaxis.set_major_formatter(mdates.DateFormatter("%b %d"))
+    fig.subplots_adjust(hspace=0.42)
+    plots.subtitle(fig, "Only the date changes across December. The market index for each date is the mean of that date's rows in "
+                        "validation.csv (an input, not a label); the late rise is mostly the position in the quarter, plus the drift.")
     plots.save(fig, "model_07_december_in_context", out_dir)

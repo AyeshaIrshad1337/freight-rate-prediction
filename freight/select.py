@@ -172,13 +172,7 @@ def run(P: Prepared, device: str, out_dir: Path, families=FAMILY_ORDER, log=prin
     log(f"winner: {winner}")
 
     # 6. holdout diagnostics for the winner
-    members = winner["blend"] or [[fam, trend]]
-    h_models, h_preds = [], []
-    for m_fam, m_trend in members:
-        m, pred, _ = run_split(P, m_fam, m_trend, device, h_train, h_test)
-        h_models.append(m)
-        h_preds.append(pred)
-    h_pred = sum(h_preds) / len(h_preds)
+    h_models, h_pred = winner_holdout(P, winner, device)
 
     summary = {
         "device": device, "skipped": skipped, "ranking": ranked, "family_ranking": family_ranking,
@@ -188,6 +182,24 @@ def run(P: Prepared, device: str, out_dir: Path, families=FAMILY_ORDER, log=prin
     }
     figures(P, summary, h_test, h_pred, h_models[0], out_dir)
     return summary
+
+
+def winner_holdout(P: Prepared, winner: dict, device: str):
+    """Fit the chosen model (every blend member) on Jan-Aug and predict Sep-Oct (log scale)."""
+    h_train, h_test = holdout_split(P.train["date"], config.HOLDOUT_START)
+    members = winner["blend"] or [[winner["family"], winner["trend"]]]
+    h_models, h_preds = [], []
+    for m_fam, m_trend in members:
+        m, pred, _ = run_split(P, m_fam, m_trend, device, h_train, h_test)
+        h_models.append(m)
+        h_preds.append(pred)
+    return h_models, sum(h_preds) / len(h_preds)
+
+
+def redraw(P: Prepared, S: dict, device: str, out_dir: Path) -> None:
+    """Redraw the selection figures from a saved selection.json, refitting only the holdout model."""
+    h_models, h_pred = winner_holdout(P, S["winner"], device)
+    figures(P, S, h_pred.index, h_pred, h_models[0], out_dir)
 
 
 # ------------------------------------------------------------------ figures
@@ -269,8 +281,11 @@ def figures(P: Prepared, S: dict, h_test, h_pred, model, out_dir) -> None:
     plots.dollars(ax)
     ax.set_ylabel("Mean absolute error")
     ax.grid(axis="x", visible=False)
-    ax.legend(loc="upper right")
-    ax.set_title("Loads touching a city the model never saw cost little extra error")
+    ax.set_ylim(0, max(unseen + warm) * 1.3)
+    ax.legend(loc="upper left", ncol=2)
+    extra = float(np.mean(np.array(unseen) - np.array(warm)))
+    share = float(np.mean(np.array(unseen) / np.array(warm) - 1))
+    ax.set_title(f"Loads touching an unseen city cost about ${extra:.0f} more ({100 * share:.0f}%)")
     plots.subtitle(fig, f"{config.COLD_CITY_COUNT} random cities held out of Jan-Aug training, {config.COLD_CITY_REPEATS} repeats; "
                         "test = their Sep-Oct loads. 12% of validation loads touch an unseen city.")
     plots.save(fig, "model_03_cold_cities", out_dir)
@@ -325,12 +340,19 @@ def figures(P: Prepared, S: dict, h_test, h_pred, model, out_dir) -> None:
     except AttributeError:
         imp = None
     if imp is not None:
-        imp = (imp / imp.sum()).sort_values().tail(12)
-        fig, ax = plots.new_figure(width=9, height=4.6)
-        ax.barh(imp.index, imp.values, color=BLUE, height=0.6)
+        # Distance carries almost all the gain on log(rate); the chart shows how the rest splits.
+        distance_cols = ["distance", "log_distance", "haversine"]
+        share = imp / imp.sum()
+        rest = share.drop(distance_cols, errors="ignore")
+        rest = (rest / rest.sum()).sort_values().tail(14)
+        fig, ax = plots.new_figure(width=9, height=5.0)
+        ax.barh(rest.index, 100 * rest.values, color=BLUE, height=0.6)
         ax.grid(axis="y", visible=False)
-        ax.set_xlabel("Share of total gain")
-        ax.set_title(f"What {LABELS[split_key(S['winner']['config'])[0]]} relies on")
+        ax.set_xlabel("Share of the gain left after the distance features (%)")
+        ax.set_title(f"{LABELS[model.model.name] if hasattr(model, 'model') else 'Model'}: distance carries "
+                     f"{100 * share.reindex(distance_cols).sum():.1f}% of the gain; the rest splits like this")
+        plots.subtitle(fig, "Gain importance of the holdout model (trained Jan-Aug). Distance features: distance, log distance, "
+                            "straight-line distance.")
         plots.save(fig, "model_06_feature_importance", out_dir)
 
 
