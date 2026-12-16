@@ -107,7 +107,7 @@ The full write-up, with every figure, is [reports/report.pdf](reports/report.pdf
 
 | | Value |
 |---|---|
-| Chosen model | LightGBM + XGBoost, averaged, both with the drift removed and extrapolated |
+| Chosen model | LightGBM + XGBoost, averaged, both with the drift removed and extrapolated; LightGBM parameters tuned (20 Optuna trials, kept because they won a paired fold-by-fold test) |
 | Backtest, Jul-Oct one month at a time (clean rows) | MAE $37.26 ± 4.75, MAPE 1.64% |
 | Two-month holdout, train Jan-Aug, test Sep-Oct (clean rows) | MAE $34.88, MAPE 1.51%, bias -0.39% |
 | Same holdout, all rows incl. corrupted labels | MAE $90.97, RMSE $629.47 |

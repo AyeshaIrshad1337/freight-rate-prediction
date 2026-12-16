@@ -115,7 +115,8 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
     # ---------------------------------------------------------------- summary
     B.h1("Summary")
     B.bullets([
-        f"<b>Model:</b> {chosen_name}, trained on log(rate) from all clean January–October loads.",
+        f"<b>Model:</b> {chosen_name}, trained on log(rate) from all clean January–October loads"
+        + (f"; the {LABELS[tun['family']]} parameters are tuned (they won a paired fold-by-fold test)." if tun and tun.get("improved") else "."),
         f"<b>Expected error:</b> on a two-month holdout (train January–August, test September–October) the model is off by "
         f"{money(hold['clean']['mae'])} per load on average ({pct(hold['clean']['mape'], 2)}), with a bias of "
         f"{pct(hold['clean']['bias_pct'], 2)}. Including the {pct(lab['share_flagged'])} of rates that are corrupted in the data, "
@@ -267,7 +268,8 @@ def build(reports_dir: Path = config.REPORTS_DIR, out: Path | None = None) -> Pa
                    "beats the defaults by luck alone")
         B.p(f"<b>Tuning.</b> {tun['n_trials']} Optuna trials for {LABELS[tun['family']]} on the same backtest folds moved the "
             f"backtest MAE from {money(tun['default_mae'])} to {money(tun['best_mae'])}; the tuned parameters were {verdict}. "
-            "Because the trials reuse the selection folds, that number is optimistic; the holdout above is the honest estimate.")
+            "Because the trials reuse the selection folds, that number is optimistic. The holdout in section 5 was measured "
+            "with the default parameters, before tuning, and is the honest estimate.")
 
     # ---------------------------------------------------------------- final model
     B.h1("5. The final model on the two-month holdout")
