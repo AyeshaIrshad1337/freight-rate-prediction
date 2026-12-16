@@ -40,6 +40,9 @@ python -m freight select     # backtest all candidates, pick one: reports/select
 python -m freight tune       # hyperparameter search on the winner: reports/tuning.json
 python -m freight train      # fit the winner on all clean Jan-Oct rows: models/final.pkl
 python -m freight predict    # validation_predictions.csv + fills data/december_chart_inputs.csv
+python -m freight splitcheck # same model under a shuffled 5-fold split: reports/split_check.json
+python -m freight figures    # redraw the selection figures from reports/selection.json
+python -m freight report     # reports/report.pdf from the JSON results and figures
 
 python score.py --predictions validation_predictions.csv \
                 --december-predictions data/december_chart_inputs.csv
