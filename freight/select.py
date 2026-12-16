@@ -337,3 +337,17 @@ def figures(P: Prepared, S: dict, h_test, h_pred, model, out_dir) -> None:
 def write(summary: dict, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(summary, indent=2, default=str))
+
+
+def split_check(P: Prepared, family: str, trend: str, device: str, rolling_mae: float, log=print) -> dict:
+    """Score the chosen configuration under shuffled 5-fold cross-validation, to measure how
+    much a random split would overstate accuracy next to the time-ordered backtest."""
+    from sklearn.model_selection import KFold
+    clean_idx = P.train.index[P.clean.to_numpy()]
+    maes = []
+    for tr, te in KFold(5, shuffle=True, random_state=config.SEED).split(clean_idx):
+        _, pred, _ = run_split(P, family, trend, device, clean_idx[tr], clean_idx[te])
+        maes.append(_score(P, clean_idx[te], pred.to_numpy())["clean"]["mae"])
+        log(f"random fold MAE ${maes[-1]:.2f}")
+    return {"family": family, "trend": trend, "random_kfold_mae": float(np.mean(maes)),
+            "random_kfold_folds": maes, "rolling_mae": rolling_mae}

@@ -5,7 +5,9 @@
   tune     hyperparameter search for the chosen model
   train    fit the chosen model on all clean January-October rows
   predict  write validation_predictions.csv and fill the December file
-  all      select, tune, train and predict in one go
+  splitcheck  score the chosen model under a shuffled 5-fold split, for comparison
+  report   build reports/report.pdf from the results
+  all      select, tune, train, predict, splitcheck and report in one go
 """
 from __future__ import annotations
 
@@ -31,6 +33,8 @@ def main(argv=None) -> None:
     tun.add_argument("--trials", type=int, default=30)
     sub.add_parser("train")
     sub.add_parser("predict")
+    sub.add_parser("splitcheck")
+    sub.add_parser("report")
     allp = sub.add_parser("all")
     allp.add_argument("--trials", type=int, default=30)
     args = parser.parse_args(argv)
@@ -38,6 +42,11 @@ def main(argv=None) -> None:
     reports = args.reports_dir
     figures = reports / "figures"
     model_path = args.project_dir / "models" / "final.pkl"
+
+    if args.command == "report":
+        from freight import report
+        print(f"wrote {report.build(reports)}")
+        return
 
     if args.command == "eda":
         from freight import eda
@@ -79,3 +88,15 @@ def main(argv=None) -> None:
         summary = train.write_outputs(P, models, args.project_dir, args.data_dir, reports)
         (reports / "predictions_summary.json").write_text(json.dumps(summary, indent=2))
         print(json.dumps(summary, indent=2))
+
+    if args.command in ("splitcheck", "all"):
+        from freight import select
+        sel = json.loads((reports / "selection.json").read_text())
+        win = sel["winner"]
+        result = select.split_check(P, win["family"], win["trend"], device, sel["backtest"][win["config"]]["mae_clean_mean"])
+        (reports / "split_check.json").write_text(json.dumps(result, indent=2))
+        print(f"random 5-fold MAE ${result['random_kfold_mae']:.2f} vs time-ordered ${result['rolling_mae']:.2f}")
+
+    if args.command == "all":
+        from freight import report
+        print(f"wrote {report.build(reports)}")

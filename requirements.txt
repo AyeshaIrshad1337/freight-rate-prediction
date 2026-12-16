@@ -10,6 +10,9 @@ xgboost>=2.0,<4
 catboost>=1.2,<2
 optuna>=3.6,<5
 
+# Report (PDF)
+reportlab>=4,<5
+
 # Tests
 pytest>=8,<10
 
