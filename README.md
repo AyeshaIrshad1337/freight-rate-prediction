@@ -72,7 +72,16 @@ python -m pytest
 **What drives the rate.** Distance (rate per mile falls from about $2.87 under 150 miles to
 $1.91 over 2,000), equipment (Reefer +13%, Flatbed +8% over Dry Van) and the market index.
 On top of that, rates drift up about 0.6% a month in a way no input explains, which matters
-when predicting the two months after the training data.
+when predicting the two months after the training data, and they rise about 3% over the
+last weeks of every quarter. December is a quarter end, so the model is given the day of
+month, day of quarter and days to quarter end.
+
+**An input that is not used.** `quote_signal` tracks rate per mile almost perfectly inside a
+month (|r| = 0.99), but the sign of that link flips from month to month, and in August it
+carries nothing. Its correlation with distance, which needs no labels, shows November and
+December are in the no-signal regime too (`reports/figures/eda_11_quote_signal_regimes.png`).
+A model that learns either sign would be wrong there, so no model uses it. Dropping it and
+modelling the quarter-end rise cut LightGBM's backtest error from $61 to $37.
 
 **Validation.** The loads to predict come after all the training data, so every split tests
 on later dates than it trains on:
