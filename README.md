@@ -98,6 +98,27 @@ on later dates than it trains on:
 CatBoost, a PyTorch MLP), each under two ways of handling the drift, plus a blend of the
 best two. The winner is chosen by a written rule in `freight/select.py`.
 
+## Results
+
+The full write-up, with every figure, is [reports/report.pdf](reports/report.pdf).
+
+| | Value |
+|---|---|
+| Chosen model | LightGBM + XGBoost, averaged, both with the drift removed and extrapolated |
+| Backtest, Jul-Oct one month at a time (clean rows) | MAE $37.26 ± 4.75, MAPE 1.64% |
+| Two-month holdout, train Jan-Aug, test Sep-Oct (clean rows) | MAE $34.88, MAPE 1.51%, bias -0.39% |
+| Same holdout, all rows incl. corrupted labels | MAE $90.97, RMSE $629.47 |
+| Same model under a shuffled 5-fold split | MAE $32.04: a random split would overstate accuracy by 17% |
+
+Outputs:
+
+- [validation_predictions.csv](validation_predictions.csv): 12,000 rows, `load_id,predicted_rate`.
+- [data/december_chart_inputs.csv](data/december_chart_inputs.csv): the fixed December lane, filled in.
+- [reports/figures/candidate_december.png](reports/figures/candidate_december.png): the chart from `score.py`.
+
+Selection, tuning and the final fit ran on a Colab T4 GPU (`--device cuda`); the same commands
+run on CPU.
+
 ## Layout
 
 ```

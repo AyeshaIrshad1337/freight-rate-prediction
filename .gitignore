@@ -1,5 +1,6 @@
 # Provided data: Spotter's files, not ours to publish. Place them in data/.
 data/*.csv
+!data/december_chart_inputs.csv
 /*.csv
 !/validation_predictions.csv
 
