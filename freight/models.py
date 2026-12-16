@@ -91,23 +91,29 @@ def _design_matrix(X: pd.DataFrame, cols: list[str], state: dict | None):
 
 
 class RidgeModel(Model):
-    """Linear in standardised features, with a spline on log distance for the per-mile taper."""
+    """Linear in standardised features, plus splines where the effect is curved: log distance
+    (the per-mile taper) and days to quarter end (the late-quarter rise, H8)."""
     name = "ridge"
+    SPLINES = {"log_distance": 8, "days_to_quarter_end": 6}
 
     def __init__(self, alpha: float = 1.0):
         self.alpha = alpha
+
+    def _splines(self, X):
+        return np.hstack([self.splines_[c].transform(X[[c]]) for c in self.splines_])
 
     def fit(self, X, y):
         from sklearn.linear_model import Ridge
         from sklearn.preprocessing import SplineTransformer
         Z, self.state_ = _design_matrix(X, self.columns(), None)
-        self.spline_ = SplineTransformer(n_knots=8, degree=3).fit(X[["log_distance"]])
-        self.model_ = Ridge(alpha=self.alpha).fit(np.hstack([Z, self.spline_.transform(X[["log_distance"]])]), y)
+        self.splines_ = {c: SplineTransformer(n_knots=k, degree=3).fit(X[[c]])
+                         for c, k in self.SPLINES.items() if c in self.columns()}
+        self.model_ = Ridge(alpha=self.alpha).fit(np.hstack([Z, self._splines(X)]), y)
         return self
 
     def predict(self, X):
         Z, _ = _design_matrix(X, self.columns(), self.state_)
-        return self.model_.predict(np.hstack([Z, self.spline_.transform(X[["log_distance"]])]))
+        return self.model_.predict(np.hstack([Z, self._splines(X)]))
 
 
 # ------------------------------------------------------------ gradient boosting
@@ -307,7 +313,7 @@ class MLPModel(Model):
 
 
 class TrendWrapper(Model):
-    """How a model treats the upward drift in rates (+0.63% a month, see EDA).
+    """How a model treats the upward drift in rates (+0.62% a month, see EDA).
 
     'none'    the model never sees time: it predicts the average level of its training period.
     'feature' the model sees days_since_origin: trees then hold the latest level flat.
@@ -324,11 +330,15 @@ class TrendWrapper(Model):
 
     @staticmethod
     def _slope(X, y) -> float:
-        """Drift per day: regress log rate on the main drivers plus time, take the time coefficient."""
+        """Drift per day: regress log rate on the main drivers plus time, take the time coefficient.
+
+        First- and last-month-of-quarter terms absorb the quarter-end rise (H8); without them a
+        window that stops at a quarter end reads the rise as drift and the slope doubles."""
         t = X[TIME_FEATURE].to_numpy(float)
         D = np.column_stack([
             np.ones(len(X)), X["log_distance"], (X["equipment"] == "Reefer").astype(float),
-            (X["equipment"] == "Flatbed").astype(float), X["market_index"], X["quote_signal"], t,
+            (X["equipment"] == "Flatbed").astype(float), X["market_index"],
+            (X["day_of_quarter"] <= 30).astype(float), (X["days_to_quarter_end"] <= 30).astype(float), t,
         ])
         beta, *_ = np.linalg.lstsq(D, y, rcond=None)
         return float(beta[-1])

@@ -13,15 +13,17 @@ from freight import config
 
 EARTH_RADIUS_MILES = 3958.8
 
+# quote_signal is left out on purpose: its link to rate per mile flips sign from month to
+# month and it is noise in August, November and December (docs/plan.md, H9).
 NUMERIC_FEATURES = [
     "distance", "log_distance", "haversine", "road_factor",
     "weight", "weight_missing", "weight_clipped",
     "market_index", "market_index_day", "market_index_dev",
     "market_index_roll7", "market_index_roll28",
-    "quote_signal",
     "pickup_lat", "pickup_lon", "delivery_lat", "delivery_lon",
     "delta_lat", "delta_lon", "bearing",
-    "day_of_week", "days_since_origin",
+    "day_of_week", "day_of_month", "day_of_quarter", "days_to_quarter_end",
+    "days_since_origin",
 ]
 CATEGORICAL_FEATURES = ["equipment"]
 FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
@@ -78,13 +80,19 @@ def build_features(df: pd.DataFrame, daily_index: pd.Series) -> pd.DataFrame:
     X["market_index_dev"] = X["market_index"] - X["market_index_day"]
     X["market_index_roll7"] = df["date"].map(roll7).astype(float)
     X["market_index_roll28"] = df["date"].map(roll28).astype(float)
-    X["quote_signal"] = df["quote_signal"].astype(float)
     for col in ("pickup_lat", "pickup_lon", "delivery_lat", "delivery_lon"):
         X[col] = df[col].astype(float)
     X["delta_lat"] = X["delivery_lat"] - X["pickup_lat"]
     X["delta_lon"] = X["delivery_lon"] - X["pickup_lon"]
     X["bearing"] = bearing_degrees(df["pickup_lat"], df["pickup_lon"], df["delivery_lat"], df["delivery_lon"])
     X["day_of_week"] = df["date"].dt.dayofweek
+    # Rates rise over the last weeks of each quarter (see docs/plan.md, H8), so the
+    # position in the quarter is a feature. December sits at the end of Q4.
+    quarter_start = df["date"].dt.to_period("Q").dt.start_time
+    quarter_end = df["date"].dt.to_period("Q").dt.end_time.dt.normalize()
+    X["day_of_month"] = df["date"].dt.day
+    X["day_of_quarter"] = (df["date"] - quarter_start).dt.days
+    X["days_to_quarter_end"] = (quarter_end - df["date"]).dt.days
     X["days_since_origin"] = (df["date"] - pd.Timestamp(config.TIME_ORIGIN)).dt.days
     X["equipment"] = pd.Categorical(df["equipment"], categories=list(config.EQUIPMENT_TYPES))
     return X[FEATURES]

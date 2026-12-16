@@ -82,3 +82,16 @@ def test_december_frame_fills_coordinates_and_daily_market_inputs():
     assert out.loc[0, "market_index"] == pytest.approx(1.0)
     assert out.loc[0, "quote_signal"] == pytest.approx(2.1)
     assert np.isnan(out.loc[1, "market_index"])  # filled later by cleaning from the daily series
+
+
+def test_calendar_position_features():
+    daily = pd.Series({pd.Timestamp("2025-01-11"): 1.0, pd.Timestamp("2025-12-31"): 1.0})
+    rows = pd.concat([_clean_rows(), _clean_rows().assign(date=pd.Timestamp("2025-12-31"))], ignore_index=True)
+    X = build_features(rows, daily)
+    # Jan 11: 10 days into Q1, 79 days before Mar 31
+    assert X.loc[0, "day_of_quarter"] == 10
+    assert X.loc[0, "days_to_quarter_end"] == 79
+    assert X.loc[0, "day_of_month"] == 11
+    # Dec 31: last day of Q4 (Oct 1 is day 0)
+    assert X.loc[1, "day_of_quarter"] == 91
+    assert X.loc[1, "days_to_quarter_end"] == 0

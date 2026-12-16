@@ -14,6 +14,16 @@ FAST = {
 }
 
 
+def _calendar(X):
+    """Calendar columns consistent with days_since_origin, as build_features makes them."""
+    date = pd.Timestamp("2025-01-01") + pd.to_timedelta(X[TIME_FEATURE], unit="D")
+    period = date.dt.to_period("Q")
+    X["day_of_month"] = date.dt.day
+    X["day_of_quarter"] = (date - period.dt.start_time).dt.days
+    X["days_to_quarter_end"] = (period.dt.end_time.dt.normalize() - date).dt.days
+    X["day_of_week"] = date.dt.dayofweek
+
+
 def _synthetic(n=3000, drift_per_day=0.0, seed=0):
     """Rates built from a known formula, so a working model must recover it closely."""
     rng = np.random.default_rng(seed)
@@ -23,6 +33,7 @@ def _synthetic(n=3000, drift_per_day=0.0, seed=0):
     X["market_index"] = rng.uniform(0.8, 1.4, n)
     X["weight"] = rng.uniform(5000, 47500, n)
     X[TIME_FEATURE] = rng.integers(0, 300, n)
+    _calendar(X)
     X["equipment"] = pd.Categorical(rng.choice(["Dry Van", "Reefer", "Flatbed"], n),
                                     categories=["Dry Van", "Reefer", "Flatbed"])
     eq = X["equipment"].map({"Dry Van": 0.0, "Reefer": 0.12, "Flatbed": 0.08}).astype(float)
@@ -68,6 +79,18 @@ def test_linear_trend_recovers_a_planted_drift():
     assert slope == pytest.approx(0.0002, abs=0.00003)
 
 
+def test_drift_slope_is_not_pulled_by_a_quarter_end_rise():
+    # Window ends on June 30, at the top of a +3% last-month rise: a plain time regression
+    # reads the rise as drift. The slope must stay near the planted 0.0002 a day.
+    X, y = _synthetic(n=6000, drift_per_day=0.0002, seed=3)
+    X[TIME_FEATURE] = np.random.default_rng(3).integers(0, 181, len(X))
+    _calendar(X)
+    y = 1.3 + 0.87 * X["log_distance"].to_numpy() + 0.13 * X["market_index"].to_numpy() \
+        + 0.0002 * X[TIME_FEATURE].to_numpy() + 0.03 * (X["days_to_quarter_end"] <= 30).to_numpy() \
+        + np.random.default_rng(4).normal(0, 0.02, len(X))
+    assert TrendWrapper._slope(X, y) == pytest.approx(0.0002, abs=0.00003)
+
+
 def test_linear_trend_extrapolates_beyond_training_dates():
     X, y = _synthetic(drift_per_day=0.0004, n=4000)
     early = (X[TIME_FEATURE] < 240).to_numpy()
@@ -86,3 +109,14 @@ def test_trend_none_hides_time_from_the_model():
     model = make_model("lightgbm", trend="none")
     assert TIME_FEATURE not in model.model.columns()
     assert TIME_FEATURE in make_model("lightgbm", trend="feature").model.columns()
+
+
+@pytest.mark.parametrize("family", ["ridge", "lightgbm"])
+def test_predictions_ignore_quote_signal(family):
+    # quote_signal flips sign by month and is noise in Nov-Dec (plan H9): even when it carries
+    # the rate in training, a model must not move when it changes.
+    X, y = _synthetic(n=2000, seed=5)
+    X = X.assign(quote_signal=y + np.random.default_rng(6).normal(0, 0.01, len(X)))
+    model = make_model(family, device="cpu", trend="linear", **FAST[family]).fit(X, y)
+    shuffled = X.assign(quote_signal=np.random.default_rng(7).permutation(X["quote_signal"].to_numpy()))
+    np.testing.assert_allclose(model.predict(X), model.predict(shuffled))
